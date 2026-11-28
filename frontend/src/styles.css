@@ -61,19 +61,6 @@ body {
 }
 
 .brand {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.brand h1 {
-  margin: 0;
-  font-size: 17px;
-  letter-spacing: 0.16em;
-  font-weight: 700;
-}
-
-.brand span {
   font-size: 12px;
   color: var(--muted);
   letter-spacing: 0.04em;
@@ -133,7 +120,7 @@ button:focus-visible, textarea.editor:focus-visible {
 ::selection { color: var(--ink); background: var(--lime); }
 
 @media (max-width: 820px) {
-  .brand { width: 100%; justify-content: space-between; }
+  .brand { width: 100%; }
   .topbar > .pill { display: none; }
   .settings-grid .navlist { flex-direction: row; flex-wrap: wrap; }
   .body { padding: 12px; }

@@ -283,6 +283,7 @@ export default function Translate({ active, localAccess, initialDirection, langu
           <div className="spacer" />
           {meta && (
             <span className="pill">
+              {meta.tgt !== tgt && `译为${targetLanguages.find((language) => language.value === meta.tgt)?.label ?? meta.tgt} · `}
               {meta.provider} · {meta.ms}ms
             </span>
           )}

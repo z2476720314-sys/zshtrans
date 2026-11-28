@@ -76,6 +76,37 @@ func TestTranslateFailover(t *testing.T) {
 	}
 }
 
+func TestRussianTranslationSkipsChineseOutputBeforeCaching(t *testing.T) {
+	for _, valid := range []string{"Название товара 小米 подойдёт для планшета.", "iPhone Pro Max 小米"} {
+		e := New([]*providers.Provider{
+			mkProvider("wrong", ok("这是针对此产品的中文标题・适用于平板")),
+			mkProvider("next", ok(valid)),
+		}, "wrong", 8)
+		for _, wantProvider := range []string{"next", "cache"} {
+			got, err := e.Translate("产品标题", "zh", "ru")
+			if err != nil || got.Text != valid || got.Provider != wantProvider {
+				t.Fatalf("expected %q from %s, got %+v, error %v", valid, wantProvider, got, err)
+			}
+		}
+	}
+}
+
+func TestRussianTranslationRetriesAfterOnlyChineseOutput(t *testing.T) {
+	calls := 0
+	e := New([]*providers.Provider{mkProvider("wrong", func(_, _, _ string) (string, error) {
+		calls++
+		return "这段译文还是大段中文内容 Новый год", nil
+	})}, "", 8)
+	for i := 0; i < 2; i++ {
+		if _, err := e.Translate("产品标题", "zh", "ru"); err == nil {
+			t.Fatal("expected invalid output to fail")
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("invalid output was cached: %d provider calls", calls)
+	}
+}
+
 // TestTranslateAllFail 全失败时错误要列出每个提供方（对应 pyc 'all providers failed:\n'）
 func TestTranslateAllFail(t *testing.T) {
 	e := New([]*providers.Provider{

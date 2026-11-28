@@ -2,7 +2,7 @@ package lang
 
 import "testing"
 
-// TestDetect 语言探测：ja/ko/ar/th 先判，再西里尔→ru，再汉字→zh，其余 en
+// TestDetect 覆盖语言识别和中俄混输比例。
 func TestDetect(t *testing.T) {
 	cases := []struct{ text, want string }{
 		{"こんにちは", "ja"},
@@ -12,6 +12,8 @@ func TestDetect(t *testing.T) {
 		{"สวัสดี", "th"},
 		{"привет мир", "ru"},
 		{"你好世界", "zh"},
+		{"В карточке товара указано 圣诞节", "ru"},
+		{"你好 да", "ru"},
 		{"hello world", "en"},
 	}
 	for _, c := range cases {
@@ -35,15 +37,26 @@ func TestResolveAuto(t *testing.T) {
 	}
 }
 
+func TestResolveChineseTextWithRussianKeyword(t *testing.T) {
+	text := `涉及到圣诞节相关的，比如圣诞老人，圣诞树，圣诞礼物等的图案生成的标题结尾必须附加上关键词"Новый год".`
+	src, tgt := Resolve(text, "auto", "ru")
+	if src != "auto" || tgt != "ru" {
+		t.Errorf("auto→ru with mostly Chinese text: got (%q,%q), want (auto,ru)", src, tgt)
+	}
+}
+
 // TestResolveSameLang src==tgt 时必须翻转成 FLIP 里的对向语言
 func TestResolveSameLang(t *testing.T) {
-	src, tgt := Resolve("hello", "ru", "ru")
-	if src != "ru" || tgt != "zh" {
-		t.Errorf("ru→ru: got (%q,%q), want (ru,zh)", src, tgt)
-	}
-	src, tgt = Resolve("hello", "zh", "zh")
-	if src != "zh" || tgt != "ru" {
-		t.Errorf("zh→zh: got (%q,%q), want (zh,ru)", src, tgt)
+	for _, option := range TargetOptions() {
+		id := option.Value
+		want := "zh"
+		if id == "zh" {
+			want = "ru"
+		}
+		src, tgt := Resolve("hello", id, id)
+		if src != id || tgt != want {
+			t.Errorf("%s→%s: got (%q,%q), want (%s,%s)", id, id, src, tgt, id, want)
+		}
 	}
 }
 

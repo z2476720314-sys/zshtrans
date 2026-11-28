@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -86,6 +87,15 @@ func readClipboardBlock(format uint32) ([]byte, error) {
 	return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(ptr)), int(size))...), nil
 }
 
+func clipboardFormatName(format uint32) string {
+	if format < 0xC000 {
+		return ""
+	}
+	var name [256]uint16
+	length, _, _ := user32.NewProc("GetClipboardFormatNameW").Call(uintptr(format), uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	return strings.ToLower(windows.UTF16ToString(name[:length]))
+}
+
 func snapshotClipboard() (clipboardSnapshot, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -94,9 +104,9 @@ func snapshotClipboard() (clipboardSnapshot, error) {
 		return snapshot, fmt.Errorf("打开剪贴板: %w", err)
 	}
 	defer procCloseClipboard.Call()
+	var formats []uint32
 	var format uintptr
-	total := 0
-	hasImageHandle, hasDIB := false, false
+	hasImage := false
 	for {
 		kernel32.NewProc("SetLastError").Call(0)
 		next, _, err := procEnumClipboardFormats.Call(format)
@@ -106,27 +116,15 @@ func snapshotClipboard() (clipboardSnapshot, error) {
 			}
 			break
 		}
-		format = next
-		// Windows reconstructs bitmap/palette handles from the preserved DIB bytes.
-		if format == cfBitmap || format == cfPalette {
-			hasImageHandle = true
-			continue
-		}
-		if len(snapshot.items) >= 256 {
+		if len(formats) >= 256 {
 			return snapshot, errors.New("剪贴板格式过多，已停止划词")
 		}
-		data, err := readClipboardBlock(uint32(format))
-		if err != nil {
-			return snapshot, err
-		}
-		total += len(data)
-		if total > clipboardMaxBytes {
-			return snapshot, errors.New("剪贴板快照超过 64 MiB，已停止划词")
-		}
-		snapshot.items = append(snapshot.items, clipboardItem{uint32(format), data})
-		hasDIB = hasDIB || format == cfDIB || format == cfDIBV5
+		format = next
+		formats = append(formats, uint32(format))
+		hasImage = hasImage || format == cfBitmap || format == cfPalette || format == cfDIB || format == cfDIBV5
 	}
-	if hasImageHandle && !hasDIB {
+	total := 0
+	if hasImage {
 		imageFormat := uint32(cfDIBV5)
 		data, err := readClipboardBlock(imageFormat)
 		if err != nil {
@@ -136,10 +134,44 @@ func snapshotClipboard() (clipboardSnapshot, error) {
 		if err != nil {
 			return snapshot, err
 		}
-		if len(snapshot.items) >= 256 || total+len(data) > clipboardMaxBytes {
-			return snapshot, errors.New("剪贴板图片快照超过安全限制，已停止划词")
-		}
+		// Preserve one full raster; Windows synthesizes the other bitmap formats.
 		snapshot.items = append(snapshot.items, clipboardItem{imageFormat, data})
+		total = len(data)
+	}
+	var optionalImages []uint32
+	for _, format := range formats {
+		if hasImage && (format == cfBitmap || format == cfPalette || format == cfDIB || format == cfDIBV5 || format == 0x82) {
+			continue
+		}
+		if hasImage {
+			switch clipboardFormatName(format) {
+			case "dataobject", "ole private data":
+				// OLE ownership/format tables become stale after the temporary copy.
+				continue
+			case "png", "image/png":
+				optionalImages = append(optionalImages, format)
+				continue
+			case "image/bmp", "image/x-bmp", "image/jpeg", "image/jpg", "image/pbm", "image/pgm", "image/ppm", "image/webp", "image/xbm", "image/xpm":
+				continue // Equivalent raster encodings; the full DIB is already preserved.
+			}
+		}
+		data, err := readClipboardBlock(format)
+		if err != nil {
+			return snapshot, err
+		}
+		total += len(data)
+		if total > clipboardMaxBytes {
+			return snapshot, errors.New("剪贴板快照超过 64 MiB，已停止划词")
+		}
+		snapshot.items = append(snapshot.items, clipboardItem{format, data})
+	}
+	// Preserve optional PNG encodings only after all non-image formats fit.
+	for _, format := range optionalImages {
+		data, err := readClipboardBlock(format)
+		if err == nil && total+len(data) <= clipboardMaxBytes {
+			total += len(data)
+			snapshot.items = append(snapshot.items, clipboardItem{format, data})
+		}
 	}
 	snapshot.sequence = ClipboardSeq()
 	if snapshot.sequence == 0 {

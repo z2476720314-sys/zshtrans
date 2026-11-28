@@ -219,6 +219,7 @@ func Open(s Settings) (w *Win, err error) {
 			Width:  uint(s.Width),
 			Height: uint(s.Height),
 			Center: true,
+			IconId: 1,
 		},
 	})
 	if wv == nil {

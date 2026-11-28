@@ -3,6 +3,7 @@ package lang
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Languages 16 种语言（translate.py:3185 LANGUAGES）
@@ -37,17 +38,13 @@ func init() {
 
 var (
 	cyr    = regexp.MustCompile(`[\x{0400}-\x{04FF}\x{0500}-\x{052F}]`)
-	cjk    = regexp.MustCompile(`[\x{3400}-\x{4DBF}\x{4E00}-\x{9FFF}\x{F900}-\x{FAFF}]`)
 	kana   = regexp.MustCompile(`[\x{3040}-\x{30FF}]`)
 	hangul = regexp.MustCompile(`[\x{1100}-\x{11FF}\x{AC00}-\x{D7AF}]`)
 	arabic = regexp.MustCompile(`[\x{0600}-\x{06FF}]`)
 	thai   = regexp.MustCompile(`[\x{0E00}-\x{0E7F}]`)
 )
 
-// Detect 语言检测。
-// 顺序与原实现一致：先 cyr→ru，再 cjk→zh，其余 en；
-// 但 pyc detect_lang 只判 3 类，translate.py:4331 install_language_support
-// 在最前面加了 ja/ko/ar/th 四个扩展，这里合并为同一条链。
+// Detect 优先识别日、韩、阿拉伯和泰语，再按汉字与西里尔字母的数量判断中俄混输。
 func Detect(text string) string {
 	// 扩展检测优先（原实现覆盖在 detect_lang 外层）
 	for _, probe := range []struct {
@@ -63,11 +60,20 @@ func Detect(text string) string {
 			return probe.id
 		}
 	}
-	if cyr.MatchString(text) {
-		return "ru"
+	var hanCount, cyrillicCount int
+	for _, r := range text {
+		switch {
+		case unicode.Is(unicode.Han, r) && unicode.IsLetter(r):
+			hanCount++
+		case unicode.Is(unicode.Cyrillic, r) && unicode.IsLetter(r):
+			cyrillicCount++
+		}
 	}
-	if cjk.MatchString(text) {
+	if hanCount > cyrillicCount {
 		return "zh"
+	}
+	if cyrillicCount > 0 {
+		return "ru"
 	}
 	return "en"
 }
@@ -145,6 +151,20 @@ func Swap(src, tgt, detected string) (string, string) {
 
 // HasCyrillic 目标中文时校验残留西里尔
 func HasCyrillic(s string) bool { return cyr.MatchString(s) }
+
+// IsMostlyHan 判断汉字是否占全部字母的多数，用于过滤明显错误的俄语译文。
+func IsMostlyHan(s string) bool {
+	var han, letters int
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			letters++
+			if unicode.Is(unicode.Han, r) {
+				han++
+			}
+		}
+	}
+	return han > letters/2
+}
 
 // HasHan 目标俄语时校验残留汉字
 func HasHan(s string) bool {

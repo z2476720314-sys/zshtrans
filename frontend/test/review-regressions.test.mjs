@@ -84,6 +84,24 @@ function mount(file, api, props = {}) {
 const translationProps = { active: true, localAccess: false, languages: [], targetLanguages: [], onTranslated() {} }
 const translated = { text: 'old translation', provider: 'test', ms: 1, src: 'en', tgt: 'zh' }
 
+for (const src of ['auto', 'ru']) {
+  test(`${src} to Russian shows the reversed language without changing the selected target`, async () => {
+    const page = mount('pages/Translate.tsx', {
+      translate: async () => ({ ...translated, text: '你好', src: 'ru' }),
+    }, {
+      ...translationProps,
+      initialDirection: { src, tgt: 'ru' },
+      targetLanguages: [{ value: 'zh', label: '中文' }, { value: 'ru', label: '俄语' }],
+    })
+    page.field('原文').props.onChange({ target: { value: 'Привет' } })
+    page.button('翻译 Ctrl+↵').props.onClick()
+    await settle()
+    assert.equal(page.field('译文语言').props.value, 'ru')
+    assert.equal(text(page.field('译文')), '你好')
+    assert.match(text(page.find((node) => node.props?.className === 'pill')), /译为中文/)
+  })
+}
+
 test('swap finishes before subsequent edits and cannot cancel a newer translation', async () => {
   let releaseSwap, finishTranslation, newestSignal
   const lateSwap = new Promise((resolve) => { releaseSwap = resolve })

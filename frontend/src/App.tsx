@@ -140,10 +140,7 @@ export default function App() {
     <>
       <div className="shell">
         <header className="topbar">
-          <div className="brand">
-            <h1>{status?.app ?? 'ZSH TRANS'}</h1>
-            <span>跨境翻译台 · {status?.version ?? '正在连接'}</span>
-          </div>
+          <span className="brand">跨境翻译台 · {status?.version ?? '正在连接'}</span>
 
           <div className="seg" style={{ marginLeft: 8 }}>
             {TABS.filter((t) => t.key === 'translate' || status?.local).map((t) => (

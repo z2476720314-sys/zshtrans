@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/local/zshtrans/internal/config"
+	"github.com/local/zshtrans/internal/lang"
 	"github.com/local/zshtrans/internal/providers"
 )
 
@@ -146,6 +147,9 @@ func (e *Engine) TranslateContext(ctx context.Context, text, src, tgt string) (R
 		out, err := safeCall(ctx, p.Fn, text, src, tgt)
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
+		}
+		if err == nil && tgt == "ru" && lang.IsMostlyHan(out) {
+			err = errors.New("目标为俄语，但提供方返回的正文主要是中文")
 		}
 		if err != nil {
 			p.MarkFail()
