@@ -9,8 +9,9 @@ import (
 
 // Provider 引擎中的一个可用翻译节点（严格对应 pyc class Provider）
 type Provider struct {
-	Name string
-	Fn   Func
+	Name         string
+	DisplayLabel string
+	Fn           Func
 	// needKeys 需要哪些密钥才启用（pyc __init__(name, fn, need_keys)）
 	needKeys []string
 	// mu 保护 fails / cooldownUntil（HTTP 请求并发，健康度必须线程安全）

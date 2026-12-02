@@ -1,4 +1,4 @@
-# ZSH TRANS v3.5.4 · 跨境翻译台
+# ZSH TRANS v3.6.0 · 跨境翻译台
 
 Windows 桌面翻译工具，支持手动翻译、划词、交互截图、常用语和可选更新。双击 EXE 打开桌面窗口，不启动外部浏览器，不监听 localhost 或局域网端口。Go 业务与内嵌 React / Ant Design 界面通过进程内消息通信。
 

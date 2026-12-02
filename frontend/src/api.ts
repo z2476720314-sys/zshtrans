@@ -34,6 +34,7 @@ export type CaptureResult = TranslateResult & {
 export type Model = {
   id: string
   label?: string
+  enabled?: boolean
   image: boolean
   reasoning: string
   thinking_param?: string
@@ -227,7 +228,7 @@ export const api = {
     }),
   config: () => call<Config>('/api/config'),
   saveSettings: (body: Record<string, unknown>) =>
-    call<{ ok: boolean; message: string; usable: number }>('/api/settings', {
+    call<{ ok: boolean; message: string; usable: number; hotkey_error?: string }>('/api/settings', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -236,15 +237,21 @@ export const api = {
       '/api/languages',
     ),
   presets: () => call<PresetsPayload>('/api/presets'),
-  models: (providerID: string, key: string) =>
+  models: (providerID: string, key: string, provider?: Provider) =>
     call<{ models: Model[] }>('/api/models', {
       method: 'POST',
-      body: JSON.stringify({ provider_id: providerID, key }),
+      body: JSON.stringify(provider ? { provider_id: providerID, key, provider } : { provider_id: providerID, key }),
     }),
-  test: (providerID: string, modelID: string, key: string) =>
+  test: (providerID: string, modelID: string, key: string, provider?: Provider, model?: Model) =>
     call<{ ok: boolean; ms?: number; error?: string }>('/api/test', {
       method: 'POST',
-      body: JSON.stringify({ provider_id: providerID, model_id: modelID, key }),
+      body: JSON.stringify({
+        provider_id: providerID,
+        model_id: modelID,
+        key,
+        ...(provider ? { provider } : {}),
+        ...(model ? { model } : {}),
+      }),
     }),
   phrases: () => call<{ items: Phrase[] }>('/api/phrases'),
   phrase: (body: Record<string, unknown>) =>
@@ -252,10 +259,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  ocr: (image: string) =>
+  ocr: (image: string, signal?: AbortSignal) =>
     call<{ text: string; engine: string }>('/api/ocr', {
       method: 'POST',
       body: JSON.stringify({ image }),
+      signal,
     }),
   capture: (region?: { x: number; y: number; w: number; h: number }, signal?: AbortSignal) =>
     call<CaptureResult>(
@@ -273,6 +281,11 @@ export const api = {
       signal,
     }),
   selfcheck: () => call<SelfCheck>('/api/selfcheck'),
+  clearCache: () =>
+    call<{ ok: boolean; cache: number }>('/api/cache/clear', {
+      method: 'POST',
+      body: '{}',
+    }),
   updateCheck: (force = false) =>
     call<UpdateInfo>(`/api/update/check${force ? '?force=1' : ''}`),
   updateApply: (action: 'download' | 'install' | 'status' | 'cancel', skip = '') =>

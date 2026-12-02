@@ -105,6 +105,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/phrases", s.adminOnly(s.handlePhrases))
 	s.mux.HandleFunc("/api/ocr", s.adminOnly(s.handleOCR))
 	s.mux.HandleFunc("/api/selfcheck", s.adminOnly(s.handleSelfCheck))
+	s.mux.HandleFunc("/api/cache/clear", s.adminOnly(s.handleCacheClear))
 	s.mux.HandleFunc("/api/swap", s.handleSwap)
 	s.mux.HandleFunc("/api/lanip", s.handleLanIP)
 
@@ -366,6 +367,7 @@ type settingsRequest struct {
 	Hotkeys         *config.Hotkeys   `json:"hotkeys"`
 	Providers       []config.Provider `json:"providers"`
 	APIKeys         map[string]string `json:"api_keys"`
+	ClearKeys       []string          `json:"clear_keys"`
 	UpdateCheck     *bool             `json:"update_check"`
 	UpdateRepo      *string           `json:"update_repo"`
 	UpdateSkipped   *string           `json:"update_skipped"`
@@ -391,6 +393,12 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if dup := duplicateProviderID(req.Providers); dup != "" {
 			writeErr(w, http.StatusBadRequest, "提供方 ID 重复："+dup)
 			return
+		}
+		for _, p := range req.Providers {
+			if msg := validateBaseURL(p.BaseURL); msg != "" {
+				writeErr(w, http.StatusBadRequest, msg)
+				return
+			}
 		}
 	}
 
@@ -425,6 +433,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Providers != nil {
 			c.Providers = providers.NormalizeProviders(req.Providers)
+		}
+		// 显式清除指定密钥槽（随后若同次又提交了新非空值则以新值为准）
+		for _, name := range req.ClearKeys {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				c.APIKeys.Set(name, "")
+			}
 		}
 		// 密钥：留空或占位字符串保留原值
 		for name, incoming := range req.APIKeys {
@@ -490,6 +505,28 @@ func duplicateProviderID(list []config.Provider) string {
 	return ""
 }
 
+// validateBaseURL 校验提供方 Base URL：仅允许 HTTP(S)，禁止凭据、查询参数与片段。
+func validateBaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "接口地址不能为空"
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "接口地址格式无效：" + raw
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "接口地址仅支持 http 或 https：" + raw
+	}
+	if u.User != nil {
+		return "接口地址不能包含凭据：" + raw
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "接口地址不能包含查询参数或片段：" + raw
+	}
+	return ""
+}
+
 // validateSettings 保存前校验（对应 translate.py:2394 candidate()）
 func validateSettings(cfg config.Config) string {
 	if len(cfg.Providers) == 0 {
@@ -547,6 +584,9 @@ func engineUsable(cfg config.Config, name string, requireImage bool) bool {
 		for _, m := range p.Models {
 			if m.ID != modelID {
 				continue
+			}
+			if !m.IsEnabled() {
+				return false
 			}
 			if requireImage && !m.Image {
 				return false
@@ -606,10 +646,59 @@ func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"direct": direct})
 }
 
-// modelsRequest POST /api/models —— 拉取某提供方账号可用模型
+// modelsRequest POST /api/models —— 拉取某提供方账号可用模型（支持草稿提供方）
 type modelsRequest struct {
-	ProviderID string `json:"provider_id"`
-	Key        string `json:"key"`
+	ProviderID string           `json:"provider_id"`
+	Key        string           `json:"key"`
+	Provider   *config.Provider `json:"provider,omitempty"`
+}
+
+func resolveDraftProvider(cfg config.Config, providerID string, draft *config.Provider, incomingKey string) (config.Provider, string, int, string) {
+	var saved *config.Provider
+	lookupID := strings.TrimSpace(providerID)
+	if lookupID == "" && draft != nil {
+		lookupID = strings.TrimSpace(draft.ID)
+	}
+	for i := range cfg.Providers {
+		if cfg.Providers[i].ID == lookupID {
+			cp := cfg.Providers[i]
+			saved = &cp
+			break
+		}
+	}
+
+	var target config.Provider
+	if draft != nil {
+		if msg := validateBaseURL(draft.BaseURL); msg != "" {
+			return config.Provider{}, "", http.StatusBadRequest, msg
+		}
+		norm, ok := providers.NormalizeProvider(*draft, false)
+		if !ok {
+			return config.Provider{}, "", http.StatusBadRequest, "提供方配置无效，请检查名称与接口地址"
+		}
+		target = norm
+	} else if saved != nil {
+		target = *saved
+	} else {
+		return config.Provider{}, "", http.StatusNotFound, "provider not found"
+	}
+
+	key := strings.TrimSpace(incomingKey)
+	if key == "" || key == KeySaved {
+		if draft == nil {
+			key = providers.ResolveKey(target, cfg.APIKeys, envOrNil())
+		} else if saved != nil &&
+			strings.EqualFold(strings.TrimRight(saved.BaseURL, "/"), strings.TrimRight(target.BaseURL, "/")) &&
+			strings.TrimSpace(saved.KeyRef) == strings.TrimSpace(target.KeyRef) {
+			key = providers.ResolveKey(*saved, cfg.APIKeys, envOrNil())
+		} else {
+			return config.Provider{}, "", http.StatusBadRequest, "修改接口地址或新增提供方后请先填写密钥"
+		}
+	}
+	if key == "" {
+		return config.Provider{}, "", http.StatusBadRequest, "密钥未设置"
+	}
+	return target, key, http.StatusOK, ""
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
@@ -621,35 +710,26 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	cfg := s.app.Config()
-	for _, p := range cfg.Providers {
-		if p.ID != req.ProviderID {
-			continue
-		}
-		key := strings.TrimSpace(req.Key)
-		if key == "" || key == KeySaved {
-			key = providers.ResolveKey(p, cfg.APIKeys, envOrNil())
-		}
-		if key == "" {
-			writeErr(w, http.StatusBadRequest, "密钥未设置")
-			return
-		}
-		list, err := providers.FetchModelConfigs(p, key)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"models": list})
+	p, key, code, msg := resolveDraftProvider(s.app.Config(), req.ProviderID, req.Provider, req.Key)
+	if msg != "" {
+		writeErr(w, code, msg)
 		return
 	}
-	writeErr(w, http.StatusNotFound, "provider not found")
+	list, err := providers.FetchModelConfigs(p, key)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": list})
 }
 
-// testRequest POST /api/test —— 连通性测试
+// testRequest POST /api/test —— 连通性测试（支持草稿提供方与单模型）
 type testRequest struct {
-	ProviderID string `json:"provider_id"`
-	ModelID    string `json:"model_id"`
-	Key        string `json:"key"`
+	ProviderID string           `json:"provider_id"`
+	ModelID    string           `json:"model_id"`
+	Key        string           `json:"key"`
+	Provider   *config.Provider `json:"provider,omitempty"`
+	Model      *config.Model    `json:"model,omitempty"`
 }
 
 func (s *Server) handleTest(w http.ResponseWriter, r *http.Request) {
@@ -661,36 +741,42 @@ func (s *Server) handleTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	cfg := s.app.Config()
-	for _, p := range cfg.Providers {
-		if p.ID != req.ProviderID {
-			continue
-		}
-		key := strings.TrimSpace(req.Key)
-		if key == "" || key == KeySaved {
-			key = providers.ResolveKey(p, cfg.APIKeys, envOrNil())
-		}
+	p, key, code, msg := resolveDraftProvider(s.app.Config(), req.ProviderID, req.Provider, req.Key)
+	if msg != "" {
+		writeErr(w, code, msg)
+		return
+	}
+	var targetModel *config.Model
+	if req.Model != nil && strings.TrimSpace(req.Model.ID) != "" {
+		nm := providers.NormalizeModel(*req.Model)
+		targetModel = &nm
+	} else {
 		for _, m := range p.Models {
 			if req.ModelID != "" && m.ID != req.ModelID {
 				continue
 			}
-			t0 := time.Now()
-			if err := providers.TestConnection(p, m, key); err != nil {
-				writeJSON(w, http.StatusOK, map[string]any{
-					"ok":    false,
-					"error": err.Error(),
-					"ms":    time.Since(t0).Milliseconds(),
-				})
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok": true,
-				"ms": time.Since(t0).Milliseconds(),
-			})
-			return
+			cp := m
+			targetModel = &cp
+			break
 		}
 	}
-	writeErr(w, http.StatusNotFound, "model not found")
+	if targetModel == nil {
+		writeErr(w, http.StatusNotFound, "model not found")
+		return
+	}
+	t0 := time.Now()
+	if err := providers.TestConnection(p, *targetModel, key); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+			"ms":    time.Since(t0).Milliseconds(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"ms": time.Since(t0).Milliseconds(),
+	})
 }
 
 // ---------- 常用语 ----------
@@ -832,6 +918,14 @@ func (s *Server) handleSelfCheck(w http.ResponseWriter, r *http.Request) {
 		"log_path":              config.LogPath(),
 		"ok":                    true,
 	})
+}
+
+func (s *Server) handleCacheClear(w http.ResponseWriter, r *http.Request) {
+	if !method(w, r, http.MethodPost) {
+		return
+	}
+	s.app.Engine().ClearCache()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cache": s.app.Engine().Len()})
 }
 
 // handleSwap GET /api/swap?from=zh&to=ru&detected=ru —— 语向交换（对应 translate.py _swap_lang）

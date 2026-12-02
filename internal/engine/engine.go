@@ -81,7 +81,11 @@ func (e *Engine) Statuses() []Status {
 	pool := e.Pool()
 	out := make([]Status, 0, len(pool))
 	for _, p := range pool {
-		out = append(out, Status{Name: p.Name, Label: providers.Label(p.Name), Healthy: p.Healthy()})
+		label := p.DisplayLabel
+		if label == "" {
+			label = providers.Label(p.Name)
+		}
+		out = append(out, Status{Name: p.Name, Label: label, Healthy: p.Healthy()})
 	}
 	return out
 }
@@ -264,4 +268,11 @@ func (e *Engine) Len() int {
 		return 0
 	}
 	return c.Size()
+}
+
+// ClearCache 清空翻译缓存
+func (e *Engine) ClearCache() {
+	e.mu.Lock()
+	e.cache = newLRU(config.CacheMax)
+	e.mu.Unlock()
 }

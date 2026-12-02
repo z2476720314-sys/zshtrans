@@ -573,6 +573,16 @@ func UsableProviders(list []config.Provider, keys config.APIKeys, environ func(s
 		if !p.Enabled || len(p.Models) == 0 {
 			continue
 		}
+		hasEnabledModel := false
+		for _, m := range p.Models {
+			if m.IsEnabled() {
+				hasEnabledModel = true
+				break
+			}
+		}
+		if !hasEnabledModel {
+			continue
+		}
 		if ResolveKey(p, keys, environ) == "" && p.KeyEnv == "" && !p.Builtin {
 			continue
 		}
@@ -592,7 +602,7 @@ func VisionModels(list []config.Provider, keys config.APIKeys, environ func(stri
 			continue
 		}
 		for _, m := range p.Models {
-			if m.Image {
+			if m.IsEnabled() && m.Image {
 				out = append(out, [2]string{EngineName(p, m), ProviderLabel(p, m)})
 			}
 		}

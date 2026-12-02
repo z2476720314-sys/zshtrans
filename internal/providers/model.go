@@ -108,9 +108,15 @@ func NormalizeModel(m config.Model) config.Model {
 	if id == "kimi-k3" {
 		temp = nil
 	}
+	var enabled *bool
+	if m.Enabled != nil {
+		v := *m.Enabled
+		enabled = &v
+	}
 	return config.Model{
 		ID:              id,
 		Label:           label,
+		Enabled:         enabled,
 		Image:           m.Image,
 		Reasoning:       reasoning,
 		ThinkingParam:   tp,
@@ -281,7 +287,10 @@ func AuthHeaders(p config.Provider, credential string) map[string]string {
 
 // ThinkingFields 按风格生成思考参数（translate.py:381）
 func ThinkingFields(p config.Provider, m config.Model) map[string]any {
-	if m.Reasoning == "off" || m.ThinkingParam == "none" {
+	if m.ThinkingParam == "none" {
+		return nil
+	}
+	if m.ThinkingParam != "thinking_budget" && m.Reasoning == "off" {
 		return nil
 	}
 	effort := m.Reasoning

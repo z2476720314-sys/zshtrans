@@ -183,11 +183,15 @@ func buildPool(cfg config.Config) []*providers.Provider {
 			continue
 		}
 		for _, m := range p.Models {
+			if !m.IsEnabled() {
+				continue
+			}
 			p, m := p, m
 			name := providers.EngineName(p, m)
 			credential := key
 			pool = append(pool, &providers.Provider{
-				Name: name,
+				Name:         name,
+				DisplayLabel: providers.ProviderLabel(p, m),
 				Fn: func(ctx context.Context, text, src, tgt string) (string, error) {
 					return providers.TranslateWithContext(ctx, p, m, credential, text, src, tgt)
 				},
@@ -223,7 +227,7 @@ func (a *App) ocrKeys(cfg config.Config) ocr.Keys {
 			continue
 		}
 		for _, m := range p.Models {
-			if m.ID != modelID || !m.Image {
+			if m.ID != modelID || !m.IsEnabled() || !m.Image {
 				continue
 			}
 			p, m, credential := p, m, key

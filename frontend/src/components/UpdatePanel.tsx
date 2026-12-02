@@ -6,7 +6,15 @@ import { message } from '../toast'
 
 const { Paragraph, Text } = Typography
 
-export default function UpdatePanel({ auto = true, version }: { auto?: boolean; version?: string }) {
+export default function UpdatePanel({
+  auto = true,
+  version,
+  compact = false,
+}: {
+  auto?: boolean
+  version?: string
+  compact?: boolean
+}) {
   const [info, setInfo] = useState<UpdateInfo | null>(null)
   const [open, setOpen] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -83,42 +91,110 @@ export default function UpdatePanel({ auto = true, version }: { auto?: boolean; 
     }
   }
 
-  const percent = prog?.total ? Math.min(100, Math.round(prog.done / prog.total * 100)) : prog?.ready ? 100 : 0
+  const percent = prog?.total ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : prog?.ready ? 100 : 0
+  const hasAlert = Boolean(prog?.busy || prog?.ready || (info?.ok && info?.has_new && !info?.skipped))
 
-  return <>
-    <Button size="small" icon={<ReloadOutlined />} loading={checking}
-      onClick={() => prog?.busy || prog?.ready ? setOpen(true) : void check(true)}>
-      {prog?.busy ? '正在下载更新' : prog?.ready ? '更新已就绪' : '检查更新'}
-    </Button>
-    <Modal open={open && !!info} title={<Space><CloudDownloadOutlined />软件更新<Tag>{info?.latest}</Tag></Space>}
-      onCancel={() => setOpen(false)} footer={null} width={560} destroyOnHidden>
-      <Paragraph type="secondary">当前 {info?.current || version}。下载完成后，由你决定何时安装并重启。</Paragraph>
-      {installing ? <Paragraph>正在重启完成更新…</Paragraph> : <>
-        {prog ? <Space orientation="vertical" style={{ width: '100%' }}>
-          <Progress percent={percent} status={prog.error ? 'exception' : prog.ready ? 'success' : 'active'} />
-          <Text type="secondary">{fmt(prog.done)} / {prog.total ? fmt(prog.total) : '未知大小'}</Text>
-          {prog.error && <Text type="danger">{prog.error}</Text>}
-          {prog.ready && <Text>下载与校验完成，可以安装。</Text>}
-        </Space> : <div className="upd-notes">{info?.notes?.trim() || '该版本没有更新说明。'}</div>}
-        <div className="upd-actions">
-          {prog?.ready ? <Button type="primary" onClick={() => void install()}>安装并重启</Button>
-            : <Button type="primary" disabled={prog?.busy} onClick={() => void download()}>{prog?.error ? '重新下载' : '下载更新'}</Button>}
-          {prog?.busy ? <Button onClick={() => {
-            void api.updateApply('cancel').then(() => { stopPolling(); setProg(null) }).catch(() => message.error('取消下载失败，仍在获取进度'))
-          }}>取消下载</Button> : <Button onClick={() => {
-            void api.updateApply('cancel').then(() => api.updateApply('status', info?.latest || '')).then(() => {
-              stopPolling()
-              setProg(null)
-              setOpen(false)
-              message.info('已跳过 ' + info?.latest + '，仍可手动检查更新')
-            }).catch(() => message.error('记录跳过失败'))
-          }}>跳过此版本</Button>}
-          <div className="spacer" />
-          <Button onClick={() => setOpen(false)}>稍后</Button>
-        </div>
-      </>}
-    </Modal>
-  </>
+  return (
+    <>
+      <Button
+        size="small"
+        type={prog?.ready ? 'primary' : hasAlert ? 'default' : compact ? 'text' : 'default'}
+        icon={prog?.ready || info?.has_new ? <CloudDownloadOutlined /> : <ReloadOutlined />}
+        loading={checking}
+        onClick={() => (prog?.busy || prog?.ready ? setOpen(true) : void check(true))}
+      >
+        {prog?.busy
+          ? '正在下载更新'
+          : prog?.ready
+            ? '更新已就绪'
+            : info?.ok && info?.has_new && !info?.skipped
+              ? `新版本 ${info.latest}`
+              : '检查更新'}
+      </Button>
+      <Modal
+        open={open && !!info}
+        title={
+          <Space>
+            <CloudDownloadOutlined />
+            <span>软件更新</span>
+            {info?.latest && <Tag color="blue">{info.latest}</Tag>}
+          </Space>
+        }
+        onCancel={() => setOpen(false)}
+        footer={null}
+        width={540}
+        destroyOnHidden
+      >
+        <Paragraph type="secondary">
+          当前 {info?.current || version}。下载完成后，由你决定何时安装并重启。
+        </Paragraph>
+        {installing ? (
+          <Paragraph>正在重启完成更新…</Paragraph>
+        ) : (
+          <>
+            {prog ? (
+              <Space direction="vertical" style={{ width: '100%' }}>
+                <Progress percent={percent} status={prog.error ? 'exception' : prog.ready ? 'success' : 'active'} />
+                <Text type="secondary">
+                  {fmt(prog.done)} / {prog.total ? fmt(prog.total) : '未知大小'}
+                </Text>
+                {prog.error && <Text type="danger">{prog.error}</Text>}
+                {prog.ready && <Text>下载与校验完成，可以安装。</Text>}
+              </Space>
+            ) : (
+              <div className="upd-notes">{info?.notes?.trim() || '该版本没有更新说明。'}</div>
+            )}
+            <div className="upd-actions">
+              {prog?.ready ? (
+                <Button type="primary" onClick={() => void install()}>
+                  安装并重启
+                </Button>
+              ) : (
+                <Button type="primary" disabled={prog?.busy} onClick={() => void download()}>
+                  {prog?.error ? '重新下载' : '下载更新'}
+                </Button>
+              )}
+              {prog?.busy ? (
+                <Button
+                  onClick={() => {
+                    void api
+                      .updateApply('cancel')
+                      .then(() => {
+                        stopPolling()
+                        setProg(null)
+                      })
+                      .catch(() => message.error('取消下载失败，仍在获取进度'))
+                  }}
+                >
+                  取消下载
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => {
+                    void api
+                      .updateApply('cancel')
+                      .then(() => api.updateApply('status', info?.latest || ''))
+                      .then(() => {
+                        stopPolling()
+                        setProg(null)
+                        setInfo((cur) => (cur ? { ...cur, skipped: true } : cur))
+                        setOpen(false)
+                        message.info('已跳过 ' + info?.latest + '，仍可手动检查更新')
+                      })
+                      .catch(() => message.error('记录跳过失败'))
+                  }}
+                >
+                  跳过此版本
+                </Button>
+              )}
+              <div className="spacer" />
+              <Button onClick={() => setOpen(false)}>稍后</Button>
+            </div>
+          </>
+        )}
+      </Modal>
+    </>
+  )
 }
 
 function fmt(n: number): string {

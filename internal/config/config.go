@@ -12,7 +12,7 @@ import (
 
 const (
 	AppName    = "ZSH TRANS"
-	AppVersion = "v3.5.4"
+	AppVersion = "v3.6.0"
 	// 原 pyc 常量
 	Timeout  = 8
 	CacheMax = 300
@@ -44,6 +44,7 @@ type APIKeys struct {
 type Model struct {
 	ID             string   `json:"id"`
 	Label          string   `json:"label,omitempty"`
+	Enabled        *bool    `json:"enabled,omitempty"`
 	Image          bool     `json:"image"`
 	Reasoning      string   `json:"reasoning"`
 	ThinkingParam  string   `json:"thinking_param,omitempty"`
@@ -57,6 +58,9 @@ type Model struct {
 	ThinkingTypes   []string `json:"thinking_types,omitempty"`
 	MetadataSource  string   `json:"metadata_source,omitempty"`
 }
+
+// IsEnabled 模型是否启用；旧配置缺省字段默认启用。
+func (m Model) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
 
 // Provider 一个模型提供方
 type Provider struct {
@@ -237,6 +241,14 @@ func cloneProvider(p Provider) Provider {
 		out.Models = make([]Model, len(p.Models))
 		copy(out.Models, p.Models)
 		for i := range out.Models {
+			if p.Models[i].Enabled != nil {
+				v := *p.Models[i].Enabled
+				out.Models[i].Enabled = &v
+			}
+			if p.Models[i].Temperature != nil {
+				v := *p.Models[i].Temperature
+				out.Models[i].Temperature = &v
+			}
 			if p.Models[i].ReasoningLevels != nil {
 				out.Models[i].ReasoningLevels = append([]string(nil), p.Models[i].ReasoningLevels...)
 			}
